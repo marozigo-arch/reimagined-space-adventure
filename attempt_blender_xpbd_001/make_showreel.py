@@ -228,6 +228,33 @@ def render_motion(
     return out
 
 
+def _even_int(v: int, min_value: int = 16) -> int:
+    v = int(max(int(min_value), int(v)))
+    return v if (v % 2 == 0) else (v + 1)
+
+
+def letterbox_to_canvas(bgr: np.ndarray, canvas_w: int, canvas_h: int, bg: tuple[int, int, int] = (14, 14, 14)) -> np.ndarray:
+    h, w = bgr.shape[:2]
+    canvas_w = _even_int(int(canvas_w))
+    canvas_h = _even_int(int(canvas_h))
+    if w == canvas_w and h == canvas_h:
+        return bgr
+
+    # If source is larger than canvas, scale down to fit (keeps aspect, avoids cropping).
+    scale = min(canvas_w / max(1, w), canvas_h / max(1, h))
+    if scale < 1.0:
+        nw = max(1, int(round(w * scale)))
+        nh = max(1, int(round(h * scale)))
+        bgr = cv2.resize(bgr, (nw, nh), interpolation=cv2.INTER_AREA)
+        h, w = bgr.shape[:2]
+
+    out = np.full((canvas_h, canvas_w, 3), bg, dtype=np.uint8)
+    x0 = (canvas_w - w) // 2
+    y0 = (canvas_h - h) // 2
+    out[y0 : y0 + h, x0 : x0 + w] = bgr
+    return out
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--afisha_dir", default="afisha")
@@ -257,6 +284,9 @@ def main():
     ap.add_argument("--ref_dir", default="data/frames_ref")
     ap.add_argument("--match_ref_area", action="store_true", default=True)
     ap.add_argument("--ref_time_warp_gamma", type=float, default=2.0)
+
+    ap.add_argument("--out_w", type=int, default=0, help="Optional output canvas width (0=auto max)")
+    ap.add_argument("--out_h", type=int, default=0, help="Optional output canvas height (0=auto max)")
 
     args = ap.parse_args()
 
@@ -366,11 +396,38 @@ def main():
     seq: list[np.ndarray] = []
 
     prev_ball: np.ndarray | None = None
+    # Load all base frames once to determine a stable canvas size.
+    loaded: list[tuple[SegmentPlan, list[np.ndarray], list[np.ndarray]]] = []
+    max_h, max_w = 0, 0
     for seg in segments:
         frames_dir_unfold = render_dir / "posters" / seg.stem_unfold / "frames"
         frames_dir_fold = render_dir / "posters" / seg.stem_fold / "frames"
         base_unfold = load_segment_frames(frames_dir_unfold, int(args.frame_start), int(args.frame_end))
         base_fold = base_unfold if seg.stem_fold == seg.stem_unfold else load_segment_frames(frames_dir_fold, int(args.frame_start), int(args.frame_end))
+        loaded.append((seg, base_unfold, base_fold))
+        for fr in (base_unfold + ([] if base_fold is base_unfold else base_fold)):
+            h, w = fr.shape[:2]
+            max_h = max(max_h, int(h))
+            max_w = max(max_w, int(w))
+
+    canvas_w = int(args.out_w) if int(args.out_w) > 0 else max_w
+    canvas_h = int(args.out_h) if int(args.out_h) > 0 else max_h
+    canvas_w = _even_int(canvas_w)
+    canvas_h = _even_int(canvas_h)
+
+    for seg in segments:
+        # Pull the preloaded frames for this segment.
+        base_unfold = None
+        base_fold = None
+        for s2, bu, bf in loaded:
+            if s2 is seg:
+                base_unfold, base_fold = bu, bf
+                break
+        assert base_unfold is not None and base_fold is not None
+
+        fold_is_different = seg.stem_fold != seg.stem_unfold
+        base_unfold = [letterbox_to_canvas(fr, canvas_w, canvas_h) for fr in base_unfold]
+        base_fold = base_unfold if not fold_is_different else [letterbox_to_canvas(fr, canvas_w, canvas_h) for fr in base_fold]
         idx_ball = 0
         idx_flat = len(base_unfold) - 1
         ball = base_unfold[idx_ball]
@@ -408,7 +465,7 @@ def main():
                 seq.append(flat)
 
         # Fold down to ball (reverse). If using a separate fold simulation, switch at the flat pose.
-        if base_fold is not base_unfold:
+        if fold_is_different:
             seq.append(flat_fold)
         seq.extend(
             render_motion(

@@ -256,9 +256,26 @@ def make_compare_grid(ref_dir: Path, gen_dir: Path, frame_start: int, frame_end:
     ref_imgs = [clean_pause_bars(read_bgr(ref_dir / f"frame_{f:04d}.png")) for f in frames]
     gen_imgs = [read_bgr(gen_dir / f"frame_{f:04d}.png") for f in frames]
 
-    def resize(img):
+    def _even_int(v: int, min_value: int = 8) -> int:
+        v = int(max(int(min_value), int(v)))
+        return v if (v % 2 == 0) else (v + 1)
+
+    # Make ref/gen tiles comparable even if generator resolution varies per poster.
+    rh0, rw0 = ref_imgs[0].shape[:2]
+    tile_w = _even_int(int(round(rw0 * scale)))
+    tile_h = _even_int(int(round(rh0 * scale)))
+
+    def resize_letterbox(img):
         h, w = img.shape[:2]
-        return cv2.resize(img, (int(w * scale), int(h * scale)), interpolation=cv2.INTER_AREA)
+        s = min(tile_w / max(1, w), tile_h / max(1, h))
+        nw = max(1, int(round(w * s)))
+        nh = max(1, int(round(h * s)))
+        resized = cv2.resize(img, (nw, nh), interpolation=cv2.INTER_AREA if s < 1 else cv2.INTER_CUBIC)
+        out = np.zeros((tile_h, tile_w, 3), dtype=np.uint8)
+        x0 = (tile_w - nw) // 2
+        y0 = (tile_h - nh) // 2
+        out[y0 : y0 + nh, x0 : x0 + nw] = resized
+        return out
 
     def label(img, text):
         out = img.copy()
@@ -266,8 +283,8 @@ def make_compare_grid(ref_dir: Path, gen_dir: Path, frame_start: int, frame_end:
         cv2.putText(out, text, (8, 22), cv2.FONT_HERSHEY_SIMPLEX, 0.7, (20, 20, 20), 1, cv2.LINE_AA)
         return out
 
-    ref_row = np.concatenate([label(resize(i), f"{f}") for i, f in zip(ref_imgs, frames)], axis=1)
-    gen_row = np.concatenate([label(resize(i), f"{f}") for i, f in zip(gen_imgs, frames)], axis=1)
+    ref_row = np.concatenate([label(resize_letterbox(i), f"{f}") for i, f in zip(ref_imgs, frames)], axis=1)
+    gen_row = np.concatenate([label(resize_letterbox(i), f"{f}") for i, f in zip(gen_imgs, frames)], axis=1)
     grid = np.concatenate([ref_row, gen_row], axis=0)
     ensure_dir(out_path.parent)
     cv2.imwrite(str(out_path), grid)
@@ -446,6 +463,12 @@ def main():
                 ref_mask = mask_from_reference_frame(ref)
                 gen_rgba = cv2.imread(str(frames_rgba_out / f"frame_{f:04d}.png"), cv2.IMREAD_UNCHANGED)
                 gen_mask = (gen_rgba[:, :, 3] > 10).astype(np.uint8) * 255
+                if gen_mask.shape != ref_mask.shape:
+                    gen_mask = cv2.resize(
+                        gen_mask,
+                        (int(ref_mask.shape[1]), int(ref_mask.shape[0])),
+                        interpolation=cv2.INTER_NEAREST,
+                    )
                 ious[str(f)] = iou(ref_mask, gen_mask)
             metrics["ref_mask_iou_per_frame"] = ious
             metrics["ref_mask_iou_avg"] = float(np.mean([ious[str(f)] for f in range(args.frame_start, args.frame_end + 1)]))

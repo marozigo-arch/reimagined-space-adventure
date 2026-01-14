@@ -71,13 +71,18 @@ def setup_scene(res_x=864, res_y=1104, samples=64):
     bg.inputs[0].default_value = (0.02, 0.02, 0.02, 1)
 
 
-def setup_camera_and_light(paper_width=2.0, paper_height=2.0):
+def setup_camera_and_light(paper_width=2.0, paper_height=2.0, render_aspect=1.0):
     bpy.ops.object.camera_add(location=(0, -3.0, 0.05))
     cam = bpy.context.object
     bpy.context.scene.camera = cam
     cam.data.type = "ORTHO"
-    # Adaptive ortho scale: fit paper with 15% margin
-    cam.data.ortho_scale = max(paper_width, paper_height) * 1.15
+    # Ortho scale is horizontal view width in scene units; vertical view height is derived
+    # from render aspect. Fit both dimensions with margin for any aspect ratio.
+    margin = 1.70
+    target_w = float(paper_width) * margin
+    target_h = float(paper_height) * margin
+    a = float(max(1e-9, render_aspect))
+    cam.data.ortho_scale = max(target_w, target_h * a)
 
     bpy.ops.object.empty_add(location=(0, 0, 0))
     target = bpy.context.object
@@ -131,6 +136,24 @@ def build_sheet(aspect, nx, ny, size=2.0):
     subsurf.levels = 1
     subsurf.render_levels = 1
     return obj
+
+
+def _even_int(x: float, min_value: int = 16) -> int:
+    v = int(round(float(x)))
+    v = max(int(min_value), v)
+    return v if (v % 2 == 0) else (v + 1)
+
+
+def _compute_adaptive_render_resolution(poster_aspect: float, long_side: int = 1104):
+    a = float(max(1e-6, poster_aspect))
+    long_side = int(max(16, int(long_side)))
+    if a >= 1.0:
+        res_x = long_side
+        res_y = long_side / a
+    else:
+        res_y = long_side
+        res_x = long_side * a
+    return _even_int(res_x), _even_int(res_y)
 
 
 def apply_uv_map_xz(obj):
@@ -238,35 +261,47 @@ def main():
 
     os.makedirs(out_dir, exist_ok=True)
 
-    res_x = _as_int(args, "res_x", 864)
-    res_y = _as_int(args, "res_y", 1104)
+    # Determine poster aspect ratio (paper should match poster aspect; render should adapt to it).
+    poster_aspect = None
+    if poster_path and os.path.exists(poster_path):
+        try:
+            img = bpy.data.images.load(poster_path)
+            if img and img.size[0] > 0 and img.size[1] > 0:
+                poster_aspect = float(img.size[0]) / float(img.size[1])
+        except Exception:
+            poster_aspect = None
+    if poster_aspect is None:
+        poster_aspect = 864 / 1104
+
+    # Allow explicit override via CLI, otherwise adapt to poster aspect.
+    has_res_x = "res_x" in args
+    has_res_y = "res_y" in args
+    if has_res_x or has_res_y:
+        res_x = _as_int(args, "res_x", 864)
+        res_y = _as_int(args, "res_y", 1104)
+        if has_res_x and not has_res_y:
+            res_y = _even_int(float(res_x) / float(poster_aspect))
+        elif has_res_y and not has_res_x:
+            res_x = _even_int(float(res_y) * float(poster_aspect))
+        res_x, res_y = _even_int(res_x), _even_int(res_y)
+    else:
+        res_x, res_y = _compute_adaptive_render_resolution(poster_aspect=poster_aspect, long_side=1104)
     setup_scene(res_x=res_x, res_y=res_y, samples=samples)
     # Note: setup_camera_and_light() will be called after building sheet
     bpy.context.scene.render.fps = int(round(fps))
 
-    # Always use RENDER aspect for paper, not poster aspect
-    # This ensures paper fits in fixed render frame (no cropping)
-    render_aspect = res_x / res_y  # 0.78 for 864×1104
-    
-    # Read poster image for texture, but don't use its aspect for paper dimensions
-    if poster_path and os.path.exists(poster_path):
-        try:
-            img = bpy.data.images.load(poster_path)
-            # Poster aspect stored in image, will be used for texture mapping
-            # but paper dimensions are determined by render aspect only
-        except Exception:
-            pass
+    render_aspect = float(res_x) / float(max(1, res_y))
 
-    # Create paper with RENDER aspect (always fits in frame)
-    sheet = build_sheet(aspect=render_aspect, nx=nx, ny=ny, size=2.0)
+    # Create paper with POSTER aspect (no distortion; texture mapping stays 1:1).
+    sheet = build_sheet(aspect=poster_aspect, nx=nx, ny=ny, size=2.0)
     apply_uv_map_xz(sheet)
     
     # Calculate actual paper dimensions for camera framing
-    paper_width = 2.0 * render_aspect  # 1.56 for vertical render
+    paper_width = 2.0 * poster_aspect
     paper_height = 2.0
     
     # Setup camera with adaptive framing
-    setup_camera_and_light(paper_width=paper_width, paper_height=paper_height)
+    setup_camera_and_light(paper_width=paper_width, paper_height=paper_height, render_aspect=render_aspect)
     
     apply_two_sided_paper_material(sheet, image_path=poster_path if poster_path else "")
     bpy.ops.object.shade_smooth()

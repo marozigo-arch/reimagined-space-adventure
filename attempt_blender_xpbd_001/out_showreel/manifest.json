@@ -1,0 +1,56 @@
+{
+  "fps": 24,
+  "cover": "../afisha/3.jpg",
+  "posters": [
+    "../afisha/3.jpg",
+    "../afisha/4.jpg",
+    "../afisha/3.jpg"
+  ],
+  "segments": [
+    {
+      "stem_unfold": "cover_fold",
+      "stem_fold": "cover_fold",
+      "title": "Афиши",
+      "unfold_len": 0,
+      "fold_len": 14,
+      "hold_flat": 8,
+      "hold_ball": 10,
+      "easing_unfold": "ease_in_out_cubic",
+      "easing_fold": "ease_in_out_cubic"
+    },
+    {
+      "stem_unfold": "poster_01_unfold",
+      "stem_fold": "poster_01_fold",
+      "title": "",
+      "unfold_len": 21,
+      "fold_len": 17,
+      "hold_flat": 14,
+      "hold_ball": 8,
+      "easing_unfold": "ease_in_quad",
+      "easing_fold": "ease_in_out_cubic"
+    },
+    {
+      "stem_unfold": "poster_02_unfold",
+      "stem_fold": "poster_02_fold",
+      "title": "",
+      "unfold_len": 20,
+      "fold_len": 16,
+      "hold_flat": 14,
+      "hold_ball": 10,
+      "easing_unfold": "ease_in_out_cubic",
+      "easing_fold": "ease_in_out_cubic"
+    },
+    {
+      "stem_unfold": "poster_03_unfold",
+      "stem_fold": "poster_03_fold",
+      "title": "",
+      "unfold_len": 21,
+      "fold_len": 15,
+      "hold_flat": 15,
+      "hold_ball": 10,
+      "easing_unfold": "ease_in_out_cubic",
+      "easing_fold": "ease_in_quad"
+    }
+  ],
+  "sequence_frames": 234
+}
